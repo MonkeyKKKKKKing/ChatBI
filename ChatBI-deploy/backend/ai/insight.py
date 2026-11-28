@@ -16,6 +16,9 @@ from ..metrics.calculator import compute_metric
 from ..metrics.definitions import METRIC_DEFS, LAUNCH_DATE
 from .client import _write_trace, _redact, is_real_mode
 from .llm import call_llm_json, LLMUnavailable
+from .attribution import collect_attribution
+
+INTERPRET_PROMPT_VERSION = "v2.0.0"
 
 CONF_HIGH, CONF_MID, CONF_LOW = "high", "mid", "low"
 
@@ -52,50 +55,131 @@ def _check_data_missing(day: date) -> bool:
     return ev == 0 and od == 0
 
 
-def _mock_interpret(day: date, evidence: list, question: str = None) -> dict:
-    """mock 解读：基于真实 evidence 生成结构化结论，不编造数值。"""
+def _to_legacy_layers(v2: dict) -> dict:
+    """v2 结构 → 旧四层文本（API 兼容一个版本，交接文档 §9）。"""
+    why_txt = "；".join(f"{w['claim']}（{w['evidence']}）" for w in v2.get("why", []))
+    risk_txt = "；".join(r["risk"] for r in v2.get("watch_risks", [])) or "未发现被大盘增长掩盖的局部恶化"
+    act_txt = "；".join(a["action"] for a in v2.get("actions", []))
+    return {
+        "overall": v2.get("headline") or "",
+        "structure": why_txt or "",
+        "hidden_risk": risk_txt,
+        "actions": act_txt,
+    }
+
+
+def _validate_v2(obj: dict, attribution: dict) -> dict:
+    """v2 结构校验：headline/why/actions 齐全且字段合法；evidence_refs 引用可回查。"""
+    headline = obj.get("headline")
+    if not isinstance(headline, str) or not headline.strip():
+        raise LLMUnavailable("v2 解读缺 headline")
+    valid_strength = {"strong", "medium", "weak"}
+    why = obj.get("why")
+    if not isinstance(why, list) or not why:
+        raise LLMUnavailable("v2 解读缺 why")
+    why = [w for w in why if isinstance(w, dict) and isinstance(w.get("claim"), str) and w["claim"].strip()]
+    if not why:
+        raise LLMUnavailable("v2 解读 why 全部无效")
+    risks = [r for r in (obj.get("watch_risks") or []) if isinstance(r, dict) and r.get("risk")]
+    actions = [a for a in (obj.get("actions") or [])
+               if isinstance(a, dict) and isinstance(a.get("action"), str) and a["action"].strip()]
+    if not actions:
+        raise LLMUnavailable("v2 解读缺 actions")
+
+    fact_ids = {f["id"] for f in attribution["facts"]}
+    refs = obj.get("evidence_refs") or []
+    if not isinstance(refs, list) or not refs:
+        raise LLMUnavailable("v2 解读缺 evidence_refs")
+    bad_refs = [r for r in refs if isinstance(r, str) and r.startswith("attr-") and r not in fact_ids]
+
+    def _clean(items, keys):
+        out = []
+        for it in items:
+            clean = {k: it.get(k) for k in keys}
+            if clean.get("strength") not in valid_strength:
+                clean["strength"] = "medium"
+            out.append(clean)
+        return out
+
+    return {
+        "headline": headline.strip(),
+        "why": _clean(why[:4], ("claim", "evidence", "strength")),
+        "watch_risks": _clean(risks[:2], ("risk", "evidence", "strength")),
+        "actions": _clean(actions[:4], ("action", "based_on", "priority")),
+        "evidence_refs": [r for r in refs if isinstance(r, str)],
+        "_bad_refs": bad_refs,
+    }
+
+
+def _mock_interpret(day: date, evidence: list, question: str = None, attribution: dict = None) -> dict:
+    """mock 解读（LLM 不可用降级）：基于真实 evidence/attribution 生成 v2 结构，不编造数值。"""
     by_id = {e["metric_id"]: e for e in evidence}
     improving, worsening = [], []
     for e in evidence:
         cr = e["change_rate"]
-        if cr is None or not isinstance(cr, (int, float)):
-            continue
-        # 坏指标语义反转（M04 支付完成率等越高越好，此处均越高越好；若有失败率类需反转）
-        if cr > 0.01:
-            improving.append(f"{e['name']}上升 {(cr*100):.1f}%")
-        elif cr < -0.01:
-            worsening.append(f"{e['name']}下降 {abs(cr)*100:.1f}%")
-
-    # 被掩盖的风险：大盘涨但某局部指标跌
+        if isinstance(cr, (int, float)):
+            if cr > 0.01:
+                improving.append(e)
+            elif cr < -0.01:
+                worsening.append(e)
     gmv = by_id.get("M01", {})
-    hidden = []
-    gmv_cr = gmv.get("change_rate") or 0
+    gmv_cr = gmv.get("change_rate")
+
+    why = []
+    headline = "大盘总体平稳"
+    if isinstance(gmv_cr, (int, float)) and gmv_cr > 0.01:
+        orders = by_id.get("M03", {})
+        ocr = orders.get("change_rate")
+        if isinstance(ocr, (int, float)) and ocr > 0.01:
+            vp = next((f for f in (attribution or {}).get("facts", []) if f["id"] == "attr-vp"), None)
+            why.append({
+                "claim": "增长主要由订单量驱动",
+                "evidence": vp["text"].split("；")[0] if vp else f"订单数上升 {ocr*100:.1f}%（代理口径）",
+                "strength": "strong" if vp else "medium",
+            })
+            headline = "本日增长以订单量为主要引擎"
+    elif isinstance(gmv_cr, (int, float)) and gmv_cr < -0.01:
+        headline = "本日大盘走弱，需定位拖累来源"
+    for e in worsening[:2]:
+            why.append({
+                "claim": f"{e['name']}为当前主要拖累项",
+                "evidence": f"{e['name']}较基线下降 {abs(e['change_rate'])*100:.1f}%",
+                "strength": "medium",
+            })
+    if not why:
+        why.append({"claim": "各核心指标波动均在正常区间", "evidence": "异常联动：无 warn 级异常指标", "strength": "medium"})
+
+    risks = []
     if isinstance(gmv_cr, (int, float)) and gmv_cr > 0:
         for mid in ("M08", "M09", "M07"):
             e = by_id.get(mid, {})
             cr = e.get("change_rate")
             if isinstance(cr, (int, float)) and cr < -0.01:
-                hidden.append(f"GMV 整体上升，但{e['name']}下降 {abs(cr)*100:.1f}%，存在局部恶化")
+                risks.append({"risk": f"GMV 整体上升，但{e['name']}下行，存在局部恶化",
+                              "evidence": f"{e['name']}较基线 {cr*100:.1f}%", "strength": "medium"})
 
-    overall = f"大盘整体向好（GMV {('+' + format(gmv_cr*100, '.1f')) if isinstance(gmv_cr,(int,float)) else '—'}%）。" \
-              + (f"改善项：{'、'.join(improving[:3])}。" if improving else "") \
-              + (f"需关注：{'、'.join(worsening[:3])}。" if worsening else "")
+    actions = []
+    if worsening:
+        actions.append({"action": f"排查{worsening[0]['name']}下行相关环节的当日明细，确认是否为口径或数据问题",
+                        "based_on": "evidence", "priority": "high"})
+    actions.append({"action": "复核当日看板中 warn 级异常指标对应的业务环节，确认无需紧急处置",
+                    "based_on": "attr-anom", "priority": "medium"})
 
     return {
         "question": question or "数据整体解读",
-        "layers": {
-            "overall": overall,
-            "structure": f"订单维度：{'；'.join(improving[:2]) or '平稳'}；人维度：{'；'.join(worsening[:2]) or '平稳'}。",
-            "hidden_risk": "；".join(hidden) if hidden else "未发现被大盘增长掩盖的局部恶化。",
-            "actions": "建议持续跟踪功能使用率与漏斗转化率；若局部指标继续下滑，考虑回滚最近的功能改动或优化引导流程。",
-        },
+        "headline": headline,
+        "why": why[:4],
+        "watch_risks": risks[:2],
+        "actions": actions[:4],
+        "evidence_refs": [e["metric_id"] for e in evidence[:5]] + ["attr-anom"],
         "evidence": [{"metric_id": e["metric_id"], "value": e["value"]} for e in evidence],
+        "layers": None,  # 占位，interpret() 统一填充
     }
 
 
-def _real_interpret(day: date, evidence: list, question: str) -> dict:
-    """真实模型解读：把 evidence 交给模型生成四层结论，输出经结构校验；失败抛异常由上层降级。"""
-    system = (PROMPTS_DIR / "interpret_v1.0.0.md").read_text(encoding="utf-8")
+def _real_interpret(day: date, evidence: list, question: str, attribution: dict) -> dict:
+    """真实模型解读（v2）：注入归因证据包，AI 只做语言组织；结构校验失败抛异常由上层降级。"""
+    system = (PROMPTS_DIR / f"interpret_{INTERPRET_PROMPT_VERSION}.md").read_text(encoding="utf-8")
     ev_payload = [{
         "metric_id": e["metric_id"], "name": e["name"], "value": e["value"],
         "baseline": e["baseline"], "change_rate": e["change_rate"],
@@ -105,26 +189,20 @@ def _real_interpret(day: date, evidence: list, question: str) -> dict:
         "question": question or "数据整体解读",
         "day": str(day),
         "evidence": ev_payload,
+        "attribution": attribution["text"],
     }, ensure_ascii=False)
     obj = call_llm_json(system, user, temperature=0.4, force_json=True)
-    # 结构校验：四层齐全 + evidence 是数组；数值正确性交给 _hard_verify
-    layers = obj.get("layers")
-    if not isinstance(layers, dict) or not all(
-        isinstance(layers.get(k), str) and layers[k].strip()
-        for k in ("overall", "structure", "hidden_risk", "actions")
-    ):
-        raise LLMUnavailable("解读结构缺层")
-    if not isinstance(obj.get("evidence"), list) or not obj["evidence"]:
-        raise LLMUnavailable("解读缺少 evidence")
-    return {
-        "question": question or "数据整体解读",
-        "layers": {k: layers[k].strip() for k in ("overall", "structure", "hidden_risk", "actions")},
-        "evidence": obj["evidence"],
-    }
+    v2 = _validate_v2(obj, attribution)  # 结构/引用校验失败抛 LLMUnavailable → 上层降级 mock
+    # _bad_refs 保留（由 _hard_verify 判定：引用不存在的归因条目 → 低置信拒显）
+    v2["question"] = question or "数据整体解读"
+    v2["evidence"] = obj.get("evidence") or [{"metric_id": e["metric_id"], "value": e["value"]} for e in evidence]
+    v2["layers"] = None  # 占位，interpret() 统一填充
+    return v2
 
 
-def _hard_verify(interpretation: dict, evidence: list) -> tuple[bool, list]:
-    """硬校验：每个 evidence 数值回查指标计算结果。返回 (是否全过, 失败明细)。"""
+def _hard_verify(interpretation: dict, evidence: list, attribution: dict = None) -> tuple[bool, list]:
+    """硬校验：evidence 数值回查指标计算结果 + evidence_refs 中的归因条目必须真实存在。
+    返回 (是否全过, 失败明细)。"""
     truth = {e["metric_id"]: e["value"] for e in evidence}
     failed = []
     for ref in interpretation.get("evidence", []):
@@ -134,6 +212,12 @@ def _hard_verify(interpretation: dict, evidence: list) -> tuple[bool, list]:
             failed.append({"metric_id": mid, "reason": "引用不存在指标", "value": val})
             continue
         actual = truth[mid]
+        if actual is None:
+            # 指标无数据（如 M12 快照最后一天次日未生成）：AI 引用 null 才算通过
+            if val is None:
+                continue
+            failed.append({"metric_id": mid, "reason": "指标无数据（快照边界）", "claimed": val})
+            continue
         if val is None:
             failed.append({"metric_id": mid, "reason": "数值为空", "actual": actual})
         elif isinstance(actual, dict):
@@ -143,6 +227,11 @@ def _hard_verify(interpretation: dict, evidence: list) -> tuple[bool, list]:
                 failed.append({"metric_id": mid, "reason": "分布回查不一致", "claimed": val, "actual": actual})
         elif abs(float(val) - float(actual)) > 0.0001:
             failed.append({"metric_id": mid, "reason": "数值回查不一致", "claimed": val, "actual": actual})
+
+    # v2：归因条目引用校验——引用不存在的 attr-* 证据视为幻觉归因
+    bad = interpretation.get("_bad_refs")
+    if bad:
+        failed.append({"reason": "引用不存在的归因证据条目", "refs": bad})
     return len(failed) == 0, failed
 
 
@@ -182,30 +271,34 @@ def interpret(day_str: str, question: str = None, session_id: str = None,
     t0 = time.time()
 
     evidence = _collect_evidence(day)
+    attribution = collect_attribution(day, evidence) if not _check_data_missing(day) else {"facts": [], "text": ""}
     data_missing = _check_data_missing(day)
     interpret_source = "mock"
     if data_missing:
         # 数据空洞：不调模型（省 token），不产出结论，杜绝误读为业务暴跌
         interpretation = {
             "question": question or "数据整体解读",
-            "layers": {"overall": "", "structure": "", "hidden_risk": "", "actions": ""},
+            "headline": "", "why": [], "watch_risks": [], "actions": [],
+            "evidence_refs": [], "layers": {"overall": "", "structure": "", "hidden_risk": "", "actions": ""},
             "evidence": [],
         }
         interpret_source = "data_missing"
     elif is_real_mode():
         try:
-            interpretation = _real_interpret(day, evidence, question)
+            interpretation = _real_interpret(day, evidence, question, attribution)
             interpret_source = "real"
         except (LLMUnavailable, Exception) as e:
             # 真实模型失败→降级 mock（不中断服务），硬校验仍会兜底
-            interpretation = _mock_interpret(day, evidence, question)
+            interpretation = _mock_interpret(day, evidence, question, attribution)
             interpret_source = f"degraded:{type(e).__name__}"
     else:
-        interpretation = _mock_interpret(day, evidence, question)
+        interpretation = _mock_interpret(day, evidence, question, attribution)
+    if interpretation.get("layers") is None and not data_missing:
+        interpretation["layers"] = _to_legacy_layers(interpretation)  # v2→旧四层兼容（交接文档 §9）
     output_text = json.dumps(interpretation, ensure_ascii=False)
 
     # 双层判定
-    hard_ok, hard_failed = _hard_verify(interpretation, evidence)
+    hard_ok, hard_failed = _hard_verify(interpretation, evidence, attribution)
     soft_level, soft_reasons = _soft_verify(day, evidence)
 
     if data_missing:
@@ -264,9 +357,9 @@ def interpret(day_str: str, question: str = None, session_id: str = None,
     return {
         "trace_id": trace_id, "day": day_str, "confidence": confidence,
         "reasons": level_reasons, "interpretation": interpretation,
-        "evidence": evidence, "display": display,
+        "evidence": evidence, "attribution": attribution["facts"], "display": display,
         "hard_passed": hard_ok, "hard_failed": hard_failed,
-        "interpret_source": interpret_source, "prompt_version": "v1.0.0",
+        "interpret_source": interpret_source, "prompt_version": INTERPRET_PROMPT_VERSION,
     }
 
 

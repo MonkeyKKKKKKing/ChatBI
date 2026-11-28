@@ -157,6 +157,58 @@ CREATE TABLE IF NOT EXISTS trace_log (
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_trace_scene ON trace_log(scene);
+
+-- 对话消息历史（V2 多轮对话）
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id INTEGER PRIMARY KEY DEFAULT nextval('seq_event_log_id'),
+    session_id VARCHAR NOT NULL,
+    role VARCHAR NOT NULL CHECK (role IN ('user','assistant')),
+    content TEXT NOT NULL,
+    msg_type VARCHAR NOT NULL DEFAULT 'text' CHECK (msg_type IN ('text','board')),
+    trace_id VARCHAR,
+    ts TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_chat_msg_session ON chat_messages(session_id);
+
+-- 应用设置（V2 设置页：模型切换 / BYOK）
+CREATE TABLE IF NOT EXISTS app_settings (
+    key VARCHAR PRIMARY KEY,
+    value VARCHAR,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 会话元数据（V4：历史列表 / AI 自动标题 / 归档）
+CREATE TABLE IF NOT EXISTS conversations (
+    id VARCHAR PRIMARY KEY,
+    title VARCHAR,
+    archived BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 用户长期记忆（V4：AI 自动提炼的用户习惯偏好，对话时注入）
+CREATE SEQUENCE IF NOT EXISTS seq_memory_id START 1;
+CREATE TABLE IF NOT EXISTS user_memory (
+    id INTEGER PRIMARY KEY DEFAULT nextval('seq_memory_id'),
+    content VARCHAR NOT NULL,
+    source VARCHAR NOT NULL DEFAULT 'ai',  -- ai=自动提炼 / user=手动添加
+    active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- MCP 服务配置（V4：外部工具接入）
+CREATE TABLE IF NOT EXISTS mcp_servers (
+    id INTEGER PRIMARY KEY DEFAULT nextval('seq_memory_id'),
+    name VARCHAR NOT NULL,
+    transport VARCHAR NOT NULL DEFAULT 'http',  -- http(JSON-RPC over HTTP)
+    url VARCHAR NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    status VARCHAR DEFAULT 'unknown',  -- ok / error / unknown
+    tools_json TEXT,
+    last_checked TIMESTAMP,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 

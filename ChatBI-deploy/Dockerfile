@@ -1,4 +1,4 @@
-# Render 后端镜像：FastAPI + DuckDB
+# 云部署后端镜像：FastAPI + DuckDB（兼容 Render / Hugging Face Spaces）
 # 数据在构建期自动生成（固定随机种子，结果与本地完全一致），无需把 153 个日文件打进 zip。
 # 启动时 main.py 还有自愈兜底：万一数据缺失会自动重建，保证 /ready 始终可用。
 FROM python:3.11-slim
@@ -22,10 +22,12 @@ COPY backend /app/backend
 COPY prompts /app/prompts
 
 # 构建期生成 153 天数据并导入 DuckDB（约 15s，确定性，hash 与本地一致）
+# chmod 开放 data 写权限：HF Spaces 容器可能以 uid 1000 运行，自愈写入需要
 RUN python -m backend.data_pipeline.generate \
-    && python -c "from backend.data_pipeline.importer import import_all; import_all()"
+    && python -c "from backend.data_pipeline.importer import import_all; import_all()" \
+    && chmod -R 777 /app/data
 
-EXPOSE 8000
+# 默认对外端口 7860；云平台（Railway/Render/HF）会注入自己的 PORT 覆盖
+EXPOSE 7860
 
-# Render 通过 PORT 注入端口；默认 8000
-CMD ["sh", "-c", "uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "-c", "uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-7860}"]

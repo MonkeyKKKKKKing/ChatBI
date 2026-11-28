@@ -13,6 +13,13 @@ def _run_sql(con, sql, day):
     return con.execute(sql, params).fetchall()
 
 
+def _data_last_day(con):
+    """数据集最后一天。不做进程级缓存：不同连接可能指向不同库
+    （如黄金数据集临时库），缓存会跨库污染（对账测试曾抓到此 bug）。"""
+    row = con.execute("SELECT MAX(event_date) FROM events").fetchone()
+    return row[0] if row and row[0] else None
+
+
 def compute_metric(con, metric_id: str, day: date) -> dict:
     d = METRIC_DEFS[metric_id]
     rows = _run_sql(con, d["sql"], day)
@@ -41,7 +48,14 @@ def compute_metric(con, metric_id: str, day: date) -> dict:
         except Exception:
             pass
     baseline = sum(base_vals) / len(base_vals) if base_vals else None
-    change_rate = (value - baseline) / baseline if baseline and baseline != 0 else None
+    # T+1 依赖型指标（M12 次日复用率）：数据最后一天次日数据未生成，
+    # 显式返回 None（前端显示"—"），绝不能算成 0 误显 "-100%"
+    if metric_id == "M12" and day >= _data_last_day(con):
+        value = None
+
+    change_rate = None
+    if value is not None and baseline and baseline != 0:
+        change_rate = (value - baseline) / baseline
 
     return {
         "metric_id": metric_id,

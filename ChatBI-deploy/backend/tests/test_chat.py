@@ -41,7 +41,12 @@ class TestMockGenerate:
     def force_mock(self, monkeypatch):
         """单测强制 mock：模拟无 Key，保持快速且不消耗 token。"""
         import backend.ai.client as cli
-        monkeypatch.setattr(cli, "LLM_API_KEY", "")
+        import backend.ai.llm as llm
+        # V2 运行时设置：清空环境变量并直接打桩，忽略 app_settings 覆盖
+        for env in ("LLM_API_KEY", "LLM_MODEL", "LLM_BASE_URL"):
+            monkeypatch.setenv(env, "")
+        monkeypatch.setattr(cli, "get_runtime_setting", lambda key: "")
+        monkeypatch.setattr(llm, "get_runtime_setting", lambda key: "")
 
     def test_t4_01_generate(self):
         r = generate_board("看看功能上线的效果", snapshot_version=DAY)

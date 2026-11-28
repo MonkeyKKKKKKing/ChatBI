@@ -42,6 +42,26 @@ CORS_ORIGINS = [o.strip() for o in os.getenv(
     "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
 ).split(",") if o.strip()]
 
+# 设置页可写入 app_settings 的运行时覆盖项（V2）
+RUNTIME_SETTING_KEYS = {"llm_model", "llm_api_key", "llm_base_url"}
+_ENV_KEYS = {"llm_model": "LLM_MODEL", "llm_api_key": "LLM_API_KEY", "llm_base_url": "LLM_BASE_URL"}
+
+
+def get_runtime_setting(key: str) -> str:
+    """读取运行时设置：app_settings 表覆盖 > 进程环境变量（实时读取，测试可 monkeypatch）。
+    表不存在时回退环境变量。"""
+    if key not in RUNTIME_SETTING_KEYS:
+        return ""
+    try:
+        from .db import get_conn
+        with get_conn() as con:
+            row = con.execute("SELECT value FROM app_settings WHERE key=?", [key]).fetchone()
+        if row and row[0]:
+            return str(row[0])
+    except Exception:
+        pass
+    return os.environ.get(_ENV_KEYS[key], "")
+
 
 def ensure_dirs():
     for d in (DATA_DIR, REPLAY_DIR, RAW_DIR, PROMPTS_DIR):

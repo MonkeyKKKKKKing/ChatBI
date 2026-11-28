@@ -14,10 +14,13 @@ import time
 import httpx
 from pathlib import Path
 from datetime import date
-from ..config import LLM_BASE_URL, LLM_API_KEY, LLM_MODEL, LLM_TIMEOUT, LLM_VERIFY_SSL, PROMPTS_DIR
+from ..config import (
+    LLM_BASE_URL, LLM_API_KEY, LLM_MODEL, LLM_TIMEOUT, LLM_VERIFY_SSL, PROMPTS_DIR,
+    get_runtime_setting,
+)
 from ..db import get_conn
 
-PROMPT_VERSION = "v1.0.0"
+PROMPT_VERSION = "v2.0.0"
 GENERATE_PROMPT_FILE = PROMPTS_DIR / f"generate_board_{PROMPT_VERSION}.md"
 VALID_COMPONENTS = {"kpi", "trend", "funnel", "compare_bar", "distribution", "table"}
 VALID_METRICS = {"M01","M02","M03","M04","M05","M06","M07","M08","M09","M10","M11","M12","M13","M14"}
@@ -26,8 +29,12 @@ VALID_BASELINES = {"pre_launch_7d", "previous_7d", "mom", "none"}
 VALID_DIMS = {None, "platform", "category_id", "user_type"}
 
 
+def _rt(key):
+    return get_runtime_setting(key)
+
+
 def is_real_mode() -> bool:
-    return bool(LLM_API_KEY and LLM_BASE_URL and LLM_MODEL)
+    return bool(_rt("llm_api_key") and _rt("llm_base_url") and _rt("llm_model"))
 
 
 def _load_prompt() -> str:
@@ -39,8 +46,9 @@ def _redact(text: str) -> str:
     if not text:
         return text
     text = re.sub(r"sk-[A-Za-z0-9_\-]{8,}", "***", text)
-    if LLM_API_KEY:
-        text = text.replace(LLM_API_KEY, "***")
+    for key in (LLM_API_KEY, _rt("llm_api_key")):
+        if key:
+            text = text.replace(key, "***")
     return text
 
 
@@ -111,7 +119,7 @@ def _real_generate(input_text: str) -> tuple[str, int, int]:
     """REAL 模式：调用 OpenAI 兼容端点。返回 (content, prompt_tokens, completion_tokens)。"""
     system = _load_prompt()
     payload = {
-        "model": LLM_MODEL,
+        "model": _rt("llm_model"),
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": input_text},
@@ -121,8 +129,8 @@ def _real_generate(input_text: str) -> tuple[str, int, int]:
     }
     with httpx.Client(timeout=LLM_TIMEOUT, verify=LLM_VERIFY_SSL) as client:
         resp = client.post(
-            f"{LLM_BASE_URL.rstrip('/')}/chat/completions",
-            headers={"Authorization": f"Bearer {LLM_API_KEY}", "Content-Type": "application/json"},
+            f"{_rt('llm_base_url').rstrip('/')}/chat/completions",
+            headers={"Authorization": f"Bearer {_rt('llm_api_key')}", "Content-Type": "application/json"},
             json=payload,
         )
         resp.raise_for_status()
@@ -155,7 +163,7 @@ def generate_board(input_text: str, session_id: str = None, snapshot_version: da
     trace_id = str(uuid.uuid4())
     session_id = session_id or trace_id
     real = is_real_mode()
-    model = LLM_MODEL if real else "mock"
+    model = _rt("llm_model") if real else "mock"
     output_text = ""
     prompt_tokens = completion_tokens = 0
     status = "success"
