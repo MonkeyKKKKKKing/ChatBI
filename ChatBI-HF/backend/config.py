@@ -19,11 +19,14 @@ def _load_dotenv(path):
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 _load_dotenv(BASE_DIR / ".env")  # 优先级：进程环境变量 > .env 文件
-DATA_DIR = BASE_DIR / "data"
-DB_PATH = DATA_DIR / "dashboard.duckdb"
+# V8.2 持久化：DATA_DIR 可由环境变量覆盖，指向挂载的持久化卷（如 Railway Volume /app/data）。
+# 未配置时回退到镜像内 BASE_DIR/data（无持久化，重启会丢会话——本地开发可接受）。
+DATA_DIR = Path(os.getenv("DATA_DIR", str(BASE_DIR / "data")))
+DB_PATH = Path(os.getenv("DB_PATH", str(DATA_DIR / "dashboard.duckdb")))
 REPLAY_DIR = DATA_DIR / "replay"
 RAW_DIR = DATA_DIR / "raw"
-PROMPTS_DIR = BASE_DIR / "prompts"
+UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", str(DATA_DIR / "uploads")))  # V8.2 上传目录同卷持久化
+PROMPTS_DIR = BASE_DIR / "prompts"  # 提示词随镜像，不入持久化卷
 
 # 回放节奏：Step 1 用真实数据集，可用环境变量切换
 REPLAY_SPEED = float(os.getenv("REPLAY_SPEED", "0"))  # 0=手动逐日，>0=每 N 秒一天（调试用）
