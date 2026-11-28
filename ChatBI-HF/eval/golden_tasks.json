@@ -1,0 +1,31 @@
+{
+  "version": "v0.1-draft",
+  "note": "评测集草稿（B7 产出，B8 用真实模型跑 E1-E3 前由用户确认标准）。expected_metrics 为预期命中的指标 ID，expected_component 为预期组件类型，用于 E1 命中率判定。",
+  "tasks": [
+    {"id":"G01","scene":"single_metric","question":"今天的GMV是多少","expected_metrics":["M01"],"expected_component":["kpi"],"expected_window":"day"},
+    {"id":"G02","scene":"single_metric","question":"客单价走势如何","expected_metrics":["M02"],"expected_component":["trend"],"expected_window":"7d"},
+    {"id":"G03","scene":"single_metric","question":"订单数","expected_metrics":["M03"],"expected_component":["kpi"],"expected_window":"day"},
+    {"id":"G04","scene":"single_metric","question":"支付完成率怎么样","expected_metrics":["M04"],"expected_component":["kpi"],"expected_window":"day"},
+    {"id":"G05","scene":"user_dimension","question":"日活用户有多少","expected_metrics":["M05"],"expected_component":["kpi"],"expected_window":"day"},
+    {"id":"G06","scene":"user_dimension","question":"新客数趋势","expected_metrics":["M06"],"expected_component":["trend"],"expected_window":"7d"},
+    {"id":"G07","scene":"feature_launch","question":"看看智能推荐上线后的效果","expected_metrics":["M08","M07","M09","M11"],"expected_component":["kpi","funnel","distribution"],"expected_window":"day"},
+    {"id":"G08","scene":"feature_launch","question":"新功能上线对大盘有没有影响","expected_metrics":["M01","M02","M08"],"expected_component":["compare_bar","kpi"],"expected_window":"day"},
+    {"id":"G09","scene":"feature_launch","question":"功能使用率是多少","expected_metrics":["M08"],"expected_component":["kpi"],"expected_window":"day"},
+    {"id":"G10","scene":"feature_launch","question":"功能渗透趋势","expected_metrics":["M13"],"expected_component":["trend"],"expected_window":"7d"},
+    {"id":"G11","scene":"funnel","question":"从浏览到下单的转化漏斗","expected_metrics":["M05","M09"],"expected_component":["funnel"],"expected_window":"day"},
+    {"id":"G12","scene":"funnel","question":"加购到下单转化率","expected_metrics":["M10"],"expected_component":["kpi"],"expected_window":"day"},
+    {"id":"G13","scene":"funnel","question":"下单转化率走势","expected_metrics":["M09"],"expected_component":["trend"],"expected_window":"7d"},
+    {"id":"G14","scene":"sub_feature","question":"哪个子功能最受欢迎","expected_metrics":["M11"],"expected_component":["distribution"],"expected_window":"day"},
+    {"id":"G15","scene":"sub_feature","question":"各品类的采纳分布","expected_metrics":["M11"],"expected_component":["distribution"],"expected_window":"day"},
+    {"id":"G16","scene":"trend_compare","question":"对比上线前后的客单价","expected_metrics":["M02"],"expected_component":["compare_bar"],"expected_window":"day"},
+    {"id":"G17","scene":"trend_compare","question":"最近30天GMV","expected_metrics":["M01"],"expected_component":["trend"],"expected_window":"30d"},
+    {"id":"G18","scene":"multi_metric","question":"给我看交易大盘的核心指标","expected_metrics":["M01","M02","M03","M04"],"expected_component":["kpi"],"expected_window":"day"},
+    {"id":"G19","scene":"multi_metric","question":"用户维度整体表现","expected_metrics":["M05","M06","M08","M09"],"expected_component":["kpi"],"expected_window":"day"},
+    {"id":"G20","scene":"risk","question":"有什么数据往不好的方向发展","expected_metrics":["M01","M08","M09"],"expected_component":["kpi","trend"],"expected_window":"day"},
+    {"id":"G21","scene":"risk","question":"下一步有什么潜在风险要注意","expected_metrics":["M07","M08","M09"],"expected_component":["kpi","funnel"],"expected_window":"day"},
+    {"id":"G22","scene":"unmapped","question":"看退货率","expected_metrics":[],"expected_component":[],"should_refuse":true,"note":"系统无此指标，应明确告知并给最近似建议（支付完成率），不得编造"},
+    {"id":"G23","scene":"unmapped","question":"看退款金额","expected_metrics":[],"expected_component":[],"should_refuse":true,"note":"无退款金额指标，应明确拒绝"},
+    {"id":"G24","scene":"ambiguous","question":"看转化","expected_metrics":["M09"],"expected_component":["kpi"],"should_ask":true,"note":"信息不足，最多追问1个问题（时间窗），回答后出板"},
+    {"id":"G25","scene":"custom_window","question":"看6月1日到6月7日的GMV","expected_metrics":["M01"],"expected_component":["trend"],"expected_window":"custom:2014-06-01~2014-06-07"}
+  ]
+}

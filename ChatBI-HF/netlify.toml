@@ -1,0 +1,36 @@
+# Netlify 部署配置 —— 前端（React/Vite 静态站）
+# 后端 FastAPI 部署在 Render，前端通过 VITE_API_BASE 指向它。
+# 站点域名与后端地址均为部署时环境变量，不在此写死真实域名。
+
+[build]
+  base = "frontend"
+  publish = "frontend/dist"
+  command = "npm ci && npm run build"
+
+[build.environment]
+  NODE_VERSION = "22"
+  # 构建时注入后端地址。真实值请在 Netlify UI → Site configuration → Environment variables 覆盖。
+  # 格式：https://<你的后端服务名>.onrender.com（不要带尾斜杠）
+  VITE_API_BASE = "http://localhost:8000"
+
+# 单页应用回退：非静态资源请求一律返回 index.html（本应用用 state 切换视图，无路由，
+# 该规则保证未来加路由或刷新子路径时仍可用）。
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+# 安全头
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Content-Security-Policy = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https:; font-src 'self' data:; object-src 'none'; base-uri 'self'"
+
+# 带哈希的静态资源长缓存
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
