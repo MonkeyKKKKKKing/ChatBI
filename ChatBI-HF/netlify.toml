@@ -3,15 +3,18 @@
 # 站点域名与后端地址均为部署时环境变量，不在此写死真实域名。
 
 [build]
-  base = "frontend"
-  publish = "frontend/dist"
+  # 仓库结构：代码在 ChatBI-HF/ 子目录下；base 相对仓库根目录解析
+  base = "ChatBI-HF/frontend"
+  # publish 相对 base 解析（Netlify 文档规则）
+  publish = "dist"
   command = "npm ci && npm run build"
 
 [build.environment]
   NODE_VERSION = "22"
-  # 构建时注入后端地址。真实值请在 Netlify UI → Site configuration → Environment variables 覆盖。
-  # 格式：https://<你的后端服务名>.onrender.com（不要带尾斜杠）
-  VITE_API_BASE = "http://localhost:8000"
+  # 注意：toml 里的环境变量会覆盖 Netlify UI 设置的同名变量。
+  # 因此这里不写 VITE_API_BASE 默认值——请在 Netlify UI →
+  # Site configuration → Environment variables 配置真实后端地址，
+  # 否则 toml 写死的值会让前端永远连 localhost。
 
 # 单页应用回退：非静态资源请求一律返回 index.html（本应用用 state 切换视图，无路由，
 # 该规则保证未来加路由或刷新子路径时仍可用）。
